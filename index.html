@@ -1,0 +1,409 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111019">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>MK Motion Player</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111019;color:white;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px 18px 50px}
+header{margin-bottom:25px}
+h1{font-size:30px;letter-spacing:3px;margin:0}
+.subtitle{color:#bd8cff;font-size:11px;letter-spacing:4px}
+h2{font-size:19px}
+button,input,textarea,select{font:inherit}
+button{border:0;border-radius:12px;padding:12px;color:white;background:#30243e;cursor:pointer}
+.primary{background:linear-gradient(120deg,#7646dc,#b34ec8);width:100%;font-weight:bold}
+.card{background:#1d1927;border-radius:20px;padding:18px;margin:18px 0}
+.cover{width:100%;aspect-ratio:1;border-radius:16px;background:linear-gradient(135deg,#252044,#9d438d);display:grid;place-items:center;overflow:hidden;font-size:70px}
+.cover img{width:100%;height:100%;object-fit:cover}
+.muted{color:#aaa2b5;font-size:13px}
+.controls{display:flex;justify-content:center;align-items:center;gap:12px;margin:18px 0}
+.play{background:white;color:#17121e;border-radius:50%;width:60px;height:60px;font-size:24px}
+input,textarea,select{width:100%;padding:12px;margin:6px 0 14px;background:#282332;color:white;border:1px solid #443751;border-radius:10px;font-size:16px}
+input[type=range]{padding:0;accent-color:#bd8cff}
+textarea{min-height:130px}
+label{color:#cbb6df;font-size:13px}
+.song{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #30283b}
+.thumb{width:48px;height:48px;object-fit:cover;border-radius:8px;background:#47305f;display:grid;place-items:center}
+.info{flex:1;min-width:0;cursor:pointer;overflow-wrap:anywhere}
+.active{color:#d5a5ff}
+.hidden{display:none!important}
+#lyrics{white-space:pre-wrap;line-height:1.9;font-size:19px;max-height:350px;overflow:auto}
+#lyrics p{margin:12px 0;color:#9a8da8}
+#lyrics p.current{color:#e0b0ff;font-weight:bold}
+.times{display:flex;justify-content:space-between;font-size:12px;color:#aaa}
+nav{display:flex;gap:8px;margin:15px 0}
+nav button{flex:1}
+</style>
+</head>
+<body>
+<header>
+<h1>MK MOTION</h1>
+<div class="subtitle">YOUR MUSIC. YOUR WORLD.</div>
+</header>
+
+<button class="primary" onclick="openEditor()">＋ Song hinzufügen</button>
+
+<section class="card hidden" id="editor">
+<h2 id="editorTitle">Song hinzufügen</h2>
+<label>Audiodatei (MP3 / WAV)</label>
+<input id="audioFile" type="file" accept="audio/*,.wav,.mp3">
+<label>Cover</label>
+<input id="coverFile" type="file" accept="image/*">
+<label>Instrumentalversion (optional)</label>
+<input id="instrumentalFile" type="file" accept="audio/*,.wav,.mp3">
+<label>Songtitel</label>
+<input id="titleInput" placeholder="Songtitel">
+<label>Interpret</label>
+<input id="artistInput" value="MK Motion">
+<label>Album</label>
+<input id="albumInput" placeholder="Albumname">
+<label>Lyrics / Songtext</label>
+<textarea id="lyricsInput" placeholder="Songtext oder LRC-Zeitmarken einfügen"></textarea>
+<button class="primary" id="saveButton" onclick="saveSong()">Song speichern</button>
+<button onclick="editor.classList.add('hidden')" style="margin-top:10px">Abbrechen</button>
+</section>
+
+<section class="card">
+<div class="cover" id="mainCover">♫</div>
+<h2 id="nowTitle">Deine Musik</h2>
+<div class="muted" id="nowArtist">Wähle einen Song aus</div>
+<audio id="audio" preload="metadata"></audio>
+<input id="progress" type="range" min="0" max="1000" value="0">
+<div class="times">
+<span id="elapsed">0:00</span>
+<span id="duration">0:00</span>
+</div>
+<div class="controls">
+<button id="shuffleButton" onclick="toggleShuffle()">⤨</button>
+<button onclick="nextSong(-1)">⏮</button>
+<button class="play" id="playButton" onclick="togglePlay()">▶</button>
+<button onclick="nextSong(1)">⏭</button>
+<button id="repeatButton" onclick="toggleRepeat()">↻</button>
+</div>
+<nav>
+<button onclick="toggleFavorite()">♡ Favorit</button>
+<button onclick="toggleLyrics()">♫ Lyrics</button>
+</nav>
+<button class="primary" id="karaokeButton" onclick="toggleKaraoke()">🎤 Karaoke</button>
+</section>
+
+<section class="card hidden" id="lyricsCard">
+<h2>Live Lyrics</h2>
+<div id="lyrics"></div>
+</section>
+
+<h2>Deine Bibliothek</h2>
+<input id="search" placeholder="Songs oder Alben suchen">
+<nav>
+<button onclick="favoritesOnly=false;render()">Alle Songs</button>
+<button onclick="favoritesOnly=true;render()">♥ Favoriten</button>
+</nav>
+<div id="library"></div>
+<p class="muted">MK Motion Player · V0.1<br>Deine Musik bleibt auf deinem Gerät.</p>
+
+<script>
+const $=id=>document.getElementById(id);
+const audio=$('audio');
+const editor=$('editor');
+let db,songs=[],current=null,editing=null;
+let favoritesOnly=false,shuffle=false,repeat=false,karaoke=false;
+let audioURL=null,coverURLs=[],mainURL=null;
+let timedLyrics=[],activeLine=-1;
+
+const request=indexedDB.open('MKMotionMusic',1);
+request.onupgradeneeded=()=>{
+ request.result.createObjectStore('songs',{keyPath:'id'});
+};
+request.onsuccess=()=>{
+ db=request.result;
+ loadSongs();
+};
+request.onerror=()=>alert('Lokaler Speicher konnte nicht geöffnet werden.');
+
+function storeSong(song){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('songs','readwrite');
+  tx.objectStore('songs').put(song);
+  tx.oncomplete=resolve;
+  tx.onerror=()=>reject(tx.error);
+  tx.onabort=()=>reject(tx.error);
+ });
+}
+
+function loadSongs(){
+ const r=db.transaction('songs').objectStore('songs').getAll();
+ r.onsuccess=()=>{
+  songs=r.result;
+  render();
+ };
+}
+
+function openEditor(song=null){
+ editing=song;
+ $('editorTitle').textContent=song?'Song bearbeiten':'Song hinzufügen';
+ $('titleInput').value=song?.title||'';
+ $('artistInput').value=song?.artist||'MK Motion';
+ $('albumInput').value=song?.album||'';
+ $('lyricsInput').value=song?.lyrics||'';
+ $('audioFile').value='';
+ $('coverFile').value='';
+ $('instrumentalFile').value='';
+ editor.classList.remove('hidden');
+ editor.scrollIntoView({behavior:'smooth'});
+}
+
+$('audioFile').onchange=()=>{
+ if(!$('titleInput').value){
+  $('titleInput').value=$('audioFile').files[0]?.name.replace(/\.[^.]+$/,'')||'';
+ }
+};
+
+async function saveSong(){
+ const file=$('audioFile').files[0]||editing?.audio;
+ if(!db)return alert('Speicher noch nicht bereit.');
+ if(!file)return alert('Bitte Audiodatei auswählen.');
+ if(!$('titleInput').value.trim())return alert('Bitte Songtitel eingeben.');
+ const song={
+  id:editing?.id||crypto.randomUUID(),
+  title:$('titleInput').value.trim(),
+  artist:$('artistInput').value||'MK Motion',
+  album:$('albumInput').value,
+  lyrics:$('lyricsInput').value,
+  audio:file,
+  cover:$('coverFile').files[0]||editing?.cover||null,
+  instrumental:$('instrumentalFile').files[0]||editing?.instrumental||null,
+  favorite:editing?.favorite||false
+ };
+ $('saveButton').disabled=true;
+ try{
+  await storeSong(song);
+  if(current?.id===song.id){
+   current=song;
+   updatePlayer();
+  }
+  editor.classList.add('hidden');
+  loadSongs();
+ }catch(e){
+  alert('Speichern fehlgeschlagen. Bitte freien Speicher prüfen.');
+ }finally{
+  $('saveButton').disabled=false;
+ }
+}
+
+function render(){
+ coverURLs.forEach(u=>URL.revokeObjectURL(u));
+ coverURLs=[];
+ const list=$('library');
+ list.replaceChildren();
+ const q=$('search').value.toLowerCase();
+ const filtered=songs.filter(s=>
+  (!favoritesOnly||s.favorite)&&
+  (s.title+' '+s.artist+' '+s.album).toLowerCase().includes(q)
+ );
+ if(!filtered.length){
+  list.textContent='Noch keine passenden Songs vorhanden.';
+ }
+ filtered.forEach(s=>{
+  const row=document.createElement('div');
+  row.className='song';
+  const thumb=document.createElement(s.cover?'img':'div');
+  thumb.className='thumb';
+  if(s.cover){
+   const url=URL.createObjectURL(s.cover);
+   coverURLs.push(url);
+   thumb.src=url;
+  }else thumb.textContent='♫';
+  thumb.onclick=()=>playSong(s);
+  const info=document.createElement('div');
+  info.className='info';
+  const title=document.createElement('strong');
+  title.textContent=(s.favorite?'♥ ':'')+s.title;
+  if(current?.id===s.id)title.className='active';
+  const sub=document.createElement('div');
+  sub.className='muted';
+  sub.textContent=s.artist+(s.album?' · '+s.album:'');
+  info.append(title,sub);
+  info.onclick=()=>playSong(s);
+  const edit=document.createElement('button');
+  edit.textContent='✎';
+  edit.onclick=()=>openEditor(s);
+  const del=document.createElement('button');
+  del.textContent='×';
+  del.onclick=()=>deleteSong(s);
+  row.append(thumb,info,edit,del);
+  list.append(row);
+ });
+}
+
+async function deleteSong(s){
+ if(!confirm(s.title+' wirklich entfernen?'))return;
+ const tx=db.transaction('songs','readwrite');
+ tx.objectStore('songs').delete(s.id);
+ tx.oncomplete=()=>{
+  if(current?.id===s.id){
+   audio.pause();
+   audio.removeAttribute('src');
+   audio.load();
+   current=null;
+   if(audioURL)URL.revokeObjectURL(audioURL);
+   updatePlayer();
+  }
+  loadSongs();
+ };
+}
+
+function setAudio(file){
+ audio.pause();
+ if(audioURL)URL.revokeObjectURL(audioURL);
+ audioURL=URL.createObjectURL(file);
+ audio.src=audioURL;
+}
+
+function safePlay(){
+ audio.play().catch(()=>alert('Wiedergabe nicht möglich. Bitte Dateiformat prüfen oder erneut Play drücken.'));
+}
+
+function playSong(s){
+ current=s;
+ karaoke=false;
+ setAudio(s.audio);
+ updatePlayer();
+ render();
+ safePlay();
+}
+
+function updatePlayer(){
+ $('nowTitle').textContent=current?.title||'Deine Musik';
+ $('nowArtist').textContent=current?.artist||'Wähle einen Song aus';
+ if(mainURL)URL.revokeObjectURL(mainURL);
+ $('mainCover').textContent='♫';
+ if(current?.cover){
+  mainURL=URL.createObjectURL(current.cover);
+  const img=document.createElement('img');
+  img.src=mainURL;
+  $('mainCover').replaceChildren(img);
+ }
+ $('karaokeButton').textContent=karaoke?'🎤 Zur Originalversion':'🎤 Karaoke';
+ renderLyrics();
+}
+
+function togglePlay(){
+ if(!current){
+  if(songs.length)playSong(songs[0]);
+  else alert('Importiere zuerst einen Song.');
+  return;
+ }
+ if(audio.paused)safePlay();
+ else audio.pause();
+}
+
+function nextSong(direction){
+ if(!songs.length)return;
+ let i=songs.findIndex(s=>s.id===current?.id);
+ if(shuffle&&songs.length>1){
+  i=(i+1+Math.floor(Math.random()*(songs.length-1)))%songs.length;
+ }else i=(i+direction+songs.length)%songs.length;
+ playSong(songs[i]);
+}
+
+function toggleShuffle(){
+ shuffle=!shuffle;
+ $('shuffleButton').classList.toggle('active',shuffle);
+}
+function toggleRepeat(){
+ repeat=!repeat;
+ audio.loop=repeat;
+ $('repeatButton').classList.toggle('active',repeat);
+}
+
+async function toggleFavorite(){
+ if(!current)return;
+ current.favorite=!current.favorite;
+ try{await storeSong(current);loadSongs();}
+ catch(e){current.favorite=!current.favorite;alert('Speichern fehlgeschlagen.');}
+}
+
+function toggleLyrics(){
+ $('lyricsCard').classList.toggle('hidden');
+ if(!$('lyricsCard').classList.contains('hidden'))
+ $('lyricsCard').scrollIntoView({behavior:'smooth'});
+}
+
+function toggleKaraoke(){
+ if(!current)return;
+ $('lyricsCard').classList.remove('hidden');
+ $('lyricsCard').scrollIntoView({behavior:'smooth'});
+ if(!current.instrumental){
+  alert('Mitsing-Modus mit Originalsong. Eine Instrumentalversion kannst du im Song-Editor ergänzen.');
+  return;
+ }
+ const position=audio.currentTime;
+ karaoke=!karaoke;
+ setAudio(karaoke?current.instrumental:current.audio);
+ audio.addEventListener('loadedmetadata',()=>{
+  audio.currentTime=Math.min(position,audio.duration||0);
+ },{once:true});
+ updatePlayer();
+ safePlay();
+}
+
+function renderLyrics(){
+ const panel=$('lyrics');
+ panel.replaceChildren();
+ timedLyrics=[];
+ activeLine=-1;
+ const text=current?.lyrics||'Noch kein Songtext hinterlegt.';
+ text.split(/\r?\n/).forEach(line=>{
+  const match=line.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+  const p=document.createElement('p');
+  p.textContent=match?match[3]:line;
+  panel.append(p);
+  if(match)timedLyrics.push({
+   time:Number(match[1])*60+Number(match[2]),
+   node:p
+  });
+ });
+ timedLyrics.sort((a,b)=>a.time-b.time);
+}
+
+function formatTime(n){
+ if(!Number.isFinite(n))return '0:00';
+ return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
+}
+
+audio.ontimeupdate=()=>{
+ $('elapsed').textContent=formatTime(audio.currentTime);
+ $('duration').textContent=formatTime(audio.duration);
+ $('progress').value=audio.duration?audio.currentTime/audio.duration*1000:0;
+ let i=-1;
+ timedLyrics.forEach((l,j)=>{if(l.time<=audio.currentTime)i=j;});
+ if(i!==activeLine){
+  timedLyrics.forEach((l,j)=>l.node.classList.toggle('current',j===i));
+  if(i>=0&&!$('lyricsCard').classList.contains('hidden')){
+   const panel=$('lyrics');
+   const node=timedLyrics[i].node;
+   panel.scrollTop+=node.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientHeight/3;
+  }
+  activeLine=i;
+ }
+};
+
+$('progress').oninput=()=>{
+ if(Number.isFinite(audio.duration))
+ audio.currentTime=$('progress').value/1000*audio.duration;
+};
+audio.onplay=()=>$('playButton').textContent='Ⅱ';
+audio.onpause=()=>$('playButton').textContent='▶';
+audio.onended=()=>nextSong(1);
+audio.onloadedmetadata=()=>{
+ $('duration').textContent=formatTime(audio.duration);
+};
+$('search').oninput=render;
+</script>
+</body>
+</html>
