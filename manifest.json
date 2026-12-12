@@ -1,0 +1,17 @@
+{
+  "name": "MK Motion Player",
+  "short_name": "MK Motion",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0C0819",
+  "theme_color": "#0C0819",
+  "icons": [
+    {
+      "src": "./icon.PNG",
+      "sizes": "any",
+      "type": "image/png"
+    }
+  ]
+}
