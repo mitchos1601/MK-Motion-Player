@@ -407,7 +407,89 @@ audio.onended=()=>nextSong(1);
 audio.onloadedmetadata=()=>{
  $('duration').textContent=formatTime(audio.duration);
 };
+
 $('search').oninput=render;
+
+let mediaUpdateId=0;
+
+async function updateMediaSession(){
+ if(!('mediaSession' in navigator))return;
+
+ const updateId=++mediaUpdateId;
+ const song=current;
+
+ if(!song){
+  navigator.mediaSession.metadata=null;
+  return;
+ }
+
+ let artwork=[{
+  src:new URL('./icon.PNG',location.href).href,
+  type:'image/png'
+ }];
+
+ if(song.cover){
+  try{
+   const src=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=reject;
+    reader.readAsDataURL(song.cover);
+   });
+
+   artwork=[{
+    src:src,
+    type:song.cover.type||'image/jpeg'
+   }];
+  }catch(e){}
+ }
+
+ if(updateId!==mediaUpdateId)return;
+
+ navigator.mediaSession.metadata=new MediaMetadata({
+  title:song.title,
+  artist:song.artist||'MK Motion',
+  album:song.album||'Single',
+  artwork:artwork
+ });
+}
+
+if('mediaSession' in navigator){
+
+ const actions={
+  play:()=>safePlay(),
+  pause:()=>audio.pause(),
+  previoustrack:()=>nextSong(-1),
+  nexttrack:()=>nextSong(1),
+  seekto:details=>{
+   if(Number.isFinite(audio.duration)){
+    audio.currentTime=details.seekTime;
+   }
+  }
+ };
+
+ Object.entries(actions).forEach(([action,handler])=>{
+  try{
+   navigator.mediaSession.setActionHandler(action,handler);
+  }catch(e){}
+ });
+
+ const originalUpdatePlayer=updatePlayer;
+
+ updatePlayer=function(){
+  originalUpdatePlayer();
+  updateMediaSession();
+ };
+
+ audio.addEventListener('play',()=>{
+  navigator.mediaSession.playbackState='playing';
+ });
+
+ audio.addEventListener('pause',()=>{
+  navigator.mediaSession.playbackState='paused';
+ });
+}
+
 </script>
 </body>
 </html>
